@@ -21,6 +21,7 @@
     "faculty": "13 คณะ/วิทยาลัย",
     "programTitle": "โครงการรับตรงมหาวิทยาลัยพะเยา (โควตาครูแนะแนว)",
     "round": "โควตาครูแนะแนว",
+    "applicationChannel": "quota",
     "degreeLevel": "ปริญญาตรี",
     "academicYear": "2570",
     "accentColor": "#F4A300",
@@ -97,6 +98,8 @@
     "gpaxMin": null,
     "gpaxNote": "ใช้ GPAX 5 ภาคเรียน (ไม่ใช่ 4 หรือ 6 ภาคเรียนแบบมหาวิทยาลัยอื่น) — เกณฑ์ขั้นต่ำต่างกันมากตามสาขา (2.00–3.25 หรือไม่กำหนด) ดูตัวเลขในการ์ดแต่ละสาขา",
     "otherRequirements": [
+      "🏫 เป็นโควตาโรงเรียน: ครูแนะแนวเป็นผู้คัดเลือกนักเรียน แจ้งครูแนะแนวก่อนสมัคร",
+      "นักเรียนกรอกใบสมัครในเว็บไซต์มหาวิทยาลัยภายใน 8 ม.ค. 2570 เวลา 16:30 น. แล้วส่งใบสมัครให้ครูแนะแนว จากนั้นครูแนะแนวคัดเลือกและบันทึกข้อมูลในระบบ 11–20 ม.ค. 2570",
       "รับเฉพาะนักเรียน ม.6 หลักสูตรสายสามัญเท่านั้น (ไม่รับ ปวช./กศน. ในโครงการนี้)",
       "เลือกสมัครได้เพียง 1 อันดับ/สาขาวิชา แก้ไขข้อมูลการเลือกได้ไม่เกิน 3 ครั้งในช่วงรับสมัคร",
       "ตัดสินโดยใช้ GPAX เรียงจากมากไปน้อย หากผู้สมัครมากกว่าจำนวนรับ",
@@ -1390,7 +1393,7 @@
         <div style="font-family:'Kanit',sans-serif; font-weight:600; margin-bottom:4px;">สอบถามเพิ่มเติม</div>
         <div class="contact-card__text" id="contactText"></div>
       </div>
-      <a class="contact-card__link" id="applyLink" href="#" target="_blank" rel="noopener">สมัครเลย</a>
+      <a class="contact-card__link" id="applyLink" href="#" target="_blank" rel="noopener">กรอกใบสมัคร</a>
     </div>
     <p class="source-note" id="sourceNote"></p>
   </section>
@@ -1399,7 +1402,7 @@
 
 <div class="fab-bar">
   <button class="fab fab--ghost" id="printBtn">🖨️ พิมพ์เก็บไว้</button>
-  <button class="fab fab--primary" id="applyBtn">สมัครเลย →</button>
+  <button class="fab fab--primary" id="applyBtn">กรอกใบสมัคร →</button>
 </div>
 
 <script>
@@ -1418,7 +1421,7 @@
   $('#ev-university').textContent = `${DATA.meta.faculty} · ${DATA.meta.university}`;
 
   const metaWrap = $('#ev-meta');
-  [DATA.meta.degreeLevel, ...(DATA.qualifications.educationLevel || [])].forEach(t=>{
+  ['🏫 โควตาโรงเรียน', DATA.meta.degreeLevel, ...(DATA.qualifications.educationLevel || [])].forEach(t=>{
     metaWrap.appendChild(el('span','pill',escHtml(t)));
   });
 
