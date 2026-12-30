@@ -25,6 +25,7 @@
   FIELD (ไม่บังคับ): meta.location หรือ majors[].location — จังหวัดที่เรียน
   เช่น "ระยอง" หรือ ["กรุงเทพฯ","นครปฐม"] ใช้กับตัวกรองโซนที่ตั้ง
   ถ้าไม่ใส่ ระบบหาให้จากคำว่า "วิทยาเขต…" ในชื่อคณะ และตาราง UNIS ด้านล่าง
+  หมวดสาขาจัดให้อัตโนมัติจากชื่อคณะ/สาขา (ดู CATS) ถ้าไม่ตรงใส่ majors[].category
   → เพิ่มมหาวิทยาลัยที่ยังไม่มีในตาราง UNIS ต้องใส่ location หรือเติมตาราง
     ไม่อย่างนั้นประกาศจะไม่ขึ้นเมื่อกรองโซน
   ═══════════════════════════════════════════════════════════════
@@ -155,6 +156,16 @@ const MANIFEST = [
   }
   button.chip{ font-family:'Sarabun',sans-serif; line-height:1.55; }
   .chip:focus-visible, .search-clear:focus-visible{ outline:2px solid var(--mango); outline-offset:2px; }
+  .cats{ margin:4px 0 14px; }
+  .cats__title{ font-family:'Kanit',sans-serif; font-weight:600; font-size:14px; margin-bottom:8px; }
+  .cats__title span{ font-family:'Sarabun',sans-serif; font-weight:400; font-size:12px; color:var(--ink-soft); margin-left:4px; }
+  .cats__grid{ display:flex; flex-wrap:wrap; gap:8px; }
+  .cats__grid .chip b{ font-weight:600; opacity:.7; margin-left:3px; }
+  .cats__grid .chip.zero:not(.active){ opacity:.45; }
+  @media (max-width:560px){
+    .cats__grid{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+    .cats__grid .chip{ font-size:12px; padding:7px 8px; white-space:normal; line-height:1.3; }
+  }
   .card__place{ font-size:12.5px; color:var(--ink-soft); margin:-3px 0 9px; }
   .card__match{
     font-size:12.5px; color:var(--ink); background:#F2F5FB; border-radius:10px;
@@ -259,6 +270,10 @@ const MANIFEST = [
     </div>
     <div class="filters-row" id="zoneChipsWrap" role="group" aria-label="โซนที่ตั้ง" style="display:none;"></div>
   </div>
+  <div class="cats" id="catsBox" style="display:none;">
+    <div class="cats__title" id="catsTitle">เลือกดูตามหมวดสาขา <span>ตัวเลข = จำนวนประกาศ</span></div>
+    <div class="cats__grid" id="catChipsWrap" role="group" aria-labelledby="catsTitle"></div>
+  </div>
   <div class="filters-row" id="chipsWrap" style="margin-top:2px;"></div>
   <div class="filters-row" id="channelChipsWrap" style="display:none;"></div>
 
@@ -294,7 +309,7 @@ const MANIFEST = [
                  แล้วอยากให้ทุกคนโหลดใหม่ทันที (ล้าง cache ทั้งหมด)
      CACHE_TTL — อายุ cache (มิลลิวินาที) ค่าเริ่มต้น 30 นาที
      ═══════════════════════════════════════════════════════ */
-  const CACHE_VER = 'v2';
+  const CACHE_VER = 'v3';
   const CACHE_TTL = 30 * 60 * 1000;
   const CACHE_PREFIX = 'admguide:' + CACHE_VER + ':';
 
@@ -363,6 +378,7 @@ const MANIFEST = [
       [/^คณะ(วิศวกรรม|กายภาพ|พยาบาล|เภสัช|พลศึกษา|เทคโนโลยีและนวัตกรรมผลิตภัณฑ์การเกษตร)/, ['นครนายก']],
       [/^คณะ(แพทย|สังคมศาสตร์|มนุษยศาสตร์)/, [BKK,'นครนายก']] ] },
     { re:/ศิลปากร/,            home:['นครปฐม'], alias:'มศก silpakorn', rules:[
+      [/เมืองทองธานี/, ['นนทบุรี']],
       [/ดุริยาง|ธุรกิจดนตรี|ไอดอล/, [BKK,'นครปฐม']],
       [/นิเทศศาสตร/, ['นนทบุรี']],
       [/เทคโนโลยีส(ื่อ|อื่) ?สร้างสรรค์/, ['นครปฐม']],
@@ -442,7 +458,7 @@ const MANIFEST = [
       rows: src.map(m => {
         const hint = (FACULTY_HINTS[path] || []).find(([re]) => re.test(m.name||''));
         const f = m.faculty || (hint && hint[1]) || metaFac;
-        return { n: m.name||'', f, p: placeOf(f, m.name||'', m.location),
+        return { n: m.name||'', f, p: placeOf(f, m.name||'', m.location), c: catsOf(f, m.name||'', m.category),
                  h: norm(`${f} | ${m.name||''} | ${m.nameEn||''} | ${m.code||''}`) };
       })
     };
@@ -479,6 +495,61 @@ const MANIFEST = [
       }));
   }
 
+
+  /* ═══ หมวดสาขา (ชุดเดียวกับหน้า admission70) ═══════════════
+     จัดเป็นรายสาขา 1 สาขาอยู่ได้หลายหมวด เช่น วิศวกรรมคอมพิวเตอร์
+     อยู่ทั้งวิศวกรรมและไอที
+       fac  = ดูจากชื่อคณะ   name = ดูจากชื่อสาขา
+     เพิ่มประกาศใหม่แล้วหมวดไม่ตรง ใส่ majors[].category เช่น ["it"] ได้ */
+  const CATS = [
+    { id:'eng',   label:'⚙️ วิศวกรรม-เทคโนโลยี',
+      fac:/วิศวกรรม|เทคโนโลยีอุตสาหกรรม|การจัดการอุตสาหกรรม|หุ่นยนต์|ชลประทาน/, name:/วิศวกรรม|วศ\.บ|อส\.บ|ทล\.บ\.? ?\(?(เทคโนโลยีอุตสาหกรรม|เครื่องกล|ไฟฟ้า)|เทคโนโลยี(อุตสาหกรรม|เครื่องกล|ไฟฟ้า|ยานยนต์|โยธา|การผลิต(?!พืช|สัตว์)|วัสดุ)|เมคคาทรอนิกส์|แมคคาทรอนิกส์|สมองกลฝังตัว|หุ่นยนต์|อิเล็กทรอนิกส์|ปิโตรเคมี/ },
+    { id:'it',    label:'💻 IT-ดิจิทัล',
+      fac:/เทคโนโลยีสารสนเทศ|วิทยาการสารสนเทศ|ดิจิทัล(?!เพื่อการศึกษา)|มีเดีย/, name:/คอมพิวเตอร์(?!ศึกษา)|สารสนเทศ(?!ศึกษา|ภูมิศาสตร์)|ดิจิ|ปัญญาประดิษฐ์|วิทยาการข้อมูล|ซอฟต์แวร์|ไซเบอร์|มัลติมีเดีย|มีเดีย|อินเทอร์เน็ต|แอนิเมชั|เกม(?!ส์กีฬา)/ },
+    { id:'med',   label:'🏥 แพทย์-สุขภาพ',
+      fac:/แพทย|พยาบาล|เภสัช|สาธารณสุข|สหเวช|กายภาพ/, name:/แพทย|พยาบาล|เภสัช|สาธารณสุข|กายภาพบำบัด|กิจกรรมบำบัด|รังสีเทคนิค|อาชีวอนามัย|อนามัยสิ่งแวดล้อม|สุขภาพ|เวชระเบียน|โภชน|กำหนดอาหาร|ฟิสิกส์วัสดุและเครื่องมือทางการแพทย์|สุขศาสตร์/, not:/สัตวแพทย|การสัตวแพทย์/ },
+    { id:'sci',   label:'🔬 วิทยาศาสตร์-สิ่งแวดล้อม',
+      fac:/(คณะ|สำนักวิชา|^)วิทยาศาสตร์(?!การกีฬา|และศิลปศาสตร์|และสังคมศาสตร์)|(^|[^ม])สิ่งแวดล้อม/, name:/(^|[ .(])วิทยาศาสตร์(?!การกีฬา|การออกกำลัง|การแพทย์|ศึกษา)|เคมี|ชีว|ฟิสิกส์|คณิตศาสตร์|สถิติ|สิ่งแวดล้อม|วัสดุศาสตร์|นวัตกรรมวัสดุ|จุลชีว|พลังงาน|ธรณี|ภูมิสารสนเทศ|วาริช|ทางทะเล|อัญมณี|เครื่องสำอาง|ความงาม|เทคโนโลยีบรรจุภัณฑ์|เซลล์|พอลิเมอร์/ },
+    { id:'agri',  label:'🌾 เกษตร-สัตวแพทย์',
+      fac:/เกษตร|ประมง|สัตว|อุตสาหกรรมอาหาร|คหกรรม/, name:/เกษตร|พืช|สัตว|ประมง|ป่าไม้|อาหาร|ปฐพี|วนศาสตร์|สมาร์ทฟาร์ม|ปศุสัตว์|ยางและพอลิเมอร์/ },
+    { id:'biz',   label:'💼 บริหาร-บัญชี-เศรษฐศาสตร์',
+      fac:/บริหารธุรกิจ|วิทยาการจัดการ|เศรษฐศาสตร์|พาณิชย|บัญชี|โลจิสติกส์|พัฒนาธุรกิจ|อุตสาหกรรมบริการ|คณะสหวิทยาการจัดการ/, name:/ธุรกิจ|บัญชี|เศรษฐศาสตร|การตลาด|การเงิน|บริหารธุรกิจ|บธ\.บ|ท่องเที่ยว|โรงแรม|การบริการ|อีเวนต์|อีเว้นท์|โลจิสติกส์|ประกอบการ|ทรัพยากรมนุษย์|การจัดการ(?!พลังงาน|สิ่งแวดล้อม|ทรัพยากรธรรมชาติ|กีฬา|การกีฬา|กระบวนการ|ข้อมูล|สารสนเทศ|ปกครอง|ชุมชน|ภูมิ|ไม้ผล|ภัย)|พาณิชย|ประกันภัย|ค้าปลีก|การค้า|สหกรณ์/ },
+    { id:'law',   label:'⚖️ นิติ-รัฐศาสตร์-สังคม',
+      fac:/นิติศาสตร์|รัฐศาสตร์|สังคมศาสตร์|บริหารศาสตร์|โพธิวิชชาลัย/, name:/นิติศาสตร|รัฐศาสตร|รัฐประศาสน|บริหารทั่วไป|การปกครอง|สังคม(?!ศึกษา)|พัฒนาชุมชน|การจัดการชุมชน|ระหว่างประเทศ(?!.*(ธุรกิจ|โลจิสติกส์))|ภูมิศาสตร์|มานุษยวิทยา|ประวัติศาสตร์|จิตวิทยา/, not:/ธุรกิจระหว่างประเทศ|โลจิสติกส์|เศรษฐศาสตร์ระหว่างประเทศ/ },
+    { id:'hum',   label:'🗣️ มนุษย์-ภาษา-สื่อสาร',
+      fac:/มนุษยศาสตร์|อักษรศาสตร์|(คณะ|^)ศิลปศาสตร์|โบราณคดี|นิเทศศาสตร|ศาสนศึกษา/, name:/ภาษา|นิเทศศาสตร|(การ|และ)สื่อสาร(?!และอิเล็ก)|สื่อสาร(ดิจิทัล|ธุรกิจ|ทางกีฬา)|ปรัชญา|ศาสนา|จีนศึกษา|เอเชียศึกษา|ยุโรปศึกษา|อักษรศาสตร|โบราณคดี|ประวัติศาสตร์|สารสนเทศศึกษา|วัฒนธรรม(?!ท้องถิ่น)|จิตวิทยา|ภาพยนตร์|วารสาร/, not:/วิศวกรรม|เทคโนโลยีสารสนเทศและการสื่อสาร$/ },
+    { id:'art',   label:'📐 สถาปัตย์-ศิลปะ-ออกแบบ',
+      fac:/สถาปัตย|ศิลปกรรม|มัณฑนศิลป์|จิตรกรรม|ดุริยางค|อัญมณี|สิ่งทอ|อุตสาหกรรมสร้างสรรค์/, name:/สถาปัตย|ออกแบบ(?!และนวัตกรรม|การบิน|อิเล็ก)|ศิลปกรรม|ทัศนศิลป์|นิเทศศิลป์|ดนตรี|ดุริยาง|นาฏย|นาฏศิลป์|แฟชั่น|เครื่องประดับ|ศิลปบัณฑิต|ศิลปะ|กราฟิก|แอนิเมชั|ภาพยนตร์|ภูมิทัศน์|การละคร|ละครเพลง|ส(?:ื่อ|อื่) ?สร้างสรรค์|มีเดียอาตส์|สิ่งทอ|เซรามิก/ },
+    { id:'edu',   label:'📚 ครุ-ศึกษาศาสตร์',
+      fac:/ครุศาสตร์|ศึกษาศาสตร์/, name:/ครุศาสตร|ศึกษาศาสตร|การศึกษาบัณฑิต|ศษ\.บ|กศ\.บ|ค\.อ\.บ|และการศึกษา|การสอน|ศิลปศึกษา|เทคโนโลยีการศึกษา|ปฐมวัย|ประถมศึกษา/ },
+    { id:'sport', label:'⚽ กีฬา-พลศึกษา',
+      fac:/กีฬา|พลศึกษา/, name:/กีฬา|พลศึกษา|นันทนาการ|ออกกำลังกาย/ },
+    { id:'inter', label:'🌏 นานาชาติ-สหวิทยาการ',
+      fac:/นานาชาติ|บูรณาการศาสตร์|สหวิทยาการ|โพธิวิชชาลัย|นวัตกรรม และวัฒนธรรม/, name:/นานาชาติ|หลักสูตรภาษาอังกฤษ|\(ภาษาอังกฤษ\)|2 ภาษา|สองภาษา|แห่งแผ่นดิน/ }
+  ];
+  /* คณะที่ชื่อสาขาซ้ำกับหมวดอื่น เช่น "เคมี" ของคณะศึกษาฯ คือครูเคมี ไม่ใช่หมวดวิทย์ */
+  const ONLY_IN = [
+    [/ศึกษาศาสตร์|ครุศาสตร์/, ['edu','eng','it','art','sport','inter']],
+    [/พลศึกษา|วิทยาศาสตร์การกีฬา/, ['sport','med','hum','inter']]
+  ];
+  function catsOf(fac, name, own){
+    if(own) return (Array.isArray(own) ? own : [own]);
+    // ชื่อแบบ "คณะ · สาขา" และ "…บัณฑิต สาขาวิชา…" ให้แยกส่วนคณะ/ปริญญาออกจากชื่อสาขา
+    let f = fac.replace(/หลักสูตรนานาชาติ/, 'นานาชาติ'), n = name;
+    const dot = n.split(' · ');
+    if(!f && dot.length > 1){ f = dot[0]; n = dot.slice(1).join(' · '); }
+    if(!f && /^คณะ/.test(n)) f = n;
+    // "(หลักสูตรสองภาษา)" บอกภาษาที่ใช้สอน ไม่ได้แปลว่าเรียนด้านภาษา
+    const plain = n.replace(/\([^()]*(หลักสูตร|สอง|2 ?)ภาษา[^()]*\)|\(ภาษา(ไทย|อังกฤษ|ต่างประเทศ)\)|หลักสูตร(ภาษาอังกฤษ|สองภาษา|2 ภาษา)|ความสามารถภาษา[ก-๙]*/g, '');
+    const all = `${f} ${n}`;
+    let ids = CATS.filter(c => (!c.not || !c.not.test(n)) && ((f && c.fac.test(f)) || c.name.test(c.id === 'inter' ? n : plain))).map(c => c.id);
+    // "วิทยาศาสตรบัณฑิต สาขา…" ที่ยังไม่เข้าหมวดใด ใช้ชื่อปริญญาช่วย
+    if(!ids.length && /วิทยาศาสตรบัณฑิต|วท\.บ/.test(all)) ids = ['sci'];
+    if(!ids.length && /ศิลปศาสตรบัณฑิต|ศศ\.บ/.test(all)) ids = ['hum'];
+    const only = ONLY_IN.find(([re]) => re.test(f));
+    if(only){ const k = ids.filter(i => only[1].includes(i)); if(k.length) ids = k; }
+    return ids;
+  }
 
   /* ── ย่อข้อมูลประกาศเหลือเฉพาะที่หน้ารวมต้องใช้ ─────────
      ทำให้ cache เล็กมาก (ไม่เก็บ majors/documents ทั้งก้อน)
@@ -584,6 +655,7 @@ index:        buildIndex(meta, majors, path)
   const searchInput= $('#searchInput');
   const searchClear= $('#searchClear');
   const zoneChipsWrap = $('#zoneChipsWrap');
+  const catChipsWrap = $('#catChipsWrap');
   const sortSelect = $('#sortSelect');
 
   const items  = [];   // ประกาศที่โหลดสำเร็จ (รวมที่หมดเขต)
@@ -596,6 +668,7 @@ index:        buildIndex(meta, majors, path)
   let knownChannels = '';
   let activeZone = 'all';
   let knownZones = '';
+  let activeCat = 'all';
   let rafId = null;
 
   const active = () => items.filter(d => !d.expired);
@@ -697,6 +770,28 @@ index:        buildIndex(meta, majors, path)
   function syncZoneChipsActive(){
     [...zoneChipsWrap.children].forEach(c=>{
       const on = c.dataset.value === activeZone;
+      c.classList.toggle('active', on);
+      c.setAttribute('aria-pressed', on);
+    });
+  }
+
+  /* ── ปุ่มหมวดสาขา: ตัวเลขเปลี่ยนตามคำค้น โซน และตัวกรองอื่น
+     (countIn = นับประกาศที่จะเหลือ ถ้ากดหมวดนั้น) ───────── */
+  function syncCatChips(countIn){
+    $('#catsBox').style.display = items.length ? '' : 'none';
+    if(!catChipsWrap.children.length){
+      [{ id:'all', label:'🎯 ทุกหมวด' }, ...CATS].forEach(k => {
+        const c = el('button', 'chip', `${esc(k.label)}<b></b>`);
+        c.type = 'button';
+        c.dataset.value = k.id;
+        c.onclick = ()=>{ activeCat = (activeCat === k.id) ? 'all' : k.id; paint(); };
+        catChipsWrap.appendChild(c);
+      });
+    }
+    [...catChipsWrap.children].forEach(c => {
+      const id = c.dataset.value, n = countIn(id), on = id === activeCat;
+      c.lastElementChild.textContent = n;
+      c.classList.toggle('zero', n === 0);
       c.classList.toggle('active', on);
       c.setAttribute('aria-pressed', on);
     });
@@ -818,17 +913,20 @@ index:        buildIndex(meta, majors, path)
     paintHero();
 
     const terms = parseQuery(searchInput.value);
-    const narrowed = terms.length > 0 || activeZone !== 'all';
+    const narrowed = terms.length > 0 || activeZone !== 'all' || activeCat !== 'all';
     const hitsOf = new Map();
     searchClear.style.display = searchInput.value ? '' : 'none';
-    const filtered = active().filter(d => {
-      const hits = findRows(d.index, terms, activeZone);
-      hitsOf.set(d, hits);
-      return hits.length > 0;
-    }).filter(d =>
+    const pool = active().filter(d =>
       (activeLevel === 'all' || d.levels.includes(activeLevel)) &&
       (activeChannel === 'all' || d.channel === activeChannel)
     );
+    const base = pool.map(d => [d, findRows(d.index, terms, activeZone)]).filter(([,rows]) => rows.length);
+    syncCatChips(id => id === 'all' ? base.length : base.filter(([,rows]) => rows.some(m => m.c.includes(id))).length);
+    const filtered = base.filter(([d, rows]) => {
+      const hits = activeCat === 'all' ? rows : rows.filter(m => m.c.includes(activeCat));
+      hitsOf.set(d, hits);
+      return hits.length > 0;
+    }).map(([d]) => d);
 
     if(sortSelect.value === 'deadline'){
       filtered.sort((a,b)=>{
@@ -854,7 +952,7 @@ index:        buildIndex(meta, majors, path)
       const allExpired = items.length > 0 && active().length === 0;
       cardsWrap.appendChild(el('div','empty', allExpired
         ? 'ตอนนี้ยังไม่มีประกาศที่เปิดรับสมัครอยู่ 🌤️'
-        : 'ไม่พบประกาศที่ตรงกับที่ค้นหา 🔍<br>ลองใช้คำสั้นลง หรือเลือก “ทุกโซน”'));
+        : 'ไม่พบประกาศที่ตรงกับที่ค้นหา 🔍<br>ลองใช้คำสั้นลง หรือเลือก “ทุกโซน” และ “ทุกหมวด”'));
     }
 
     // บรรทัดเล็กๆ ท้ายหน้า — ไว้แยกว่า "หมดเขต" หรือ "ไฟล์พัง"
