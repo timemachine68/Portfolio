@@ -21,6 +21,12 @@
     "self"   → 🧑‍🎓 นักเรียนสมัครเอง    (นักเรียนกรอกใบสมัครในระบบมหาวิทยาลัย/
                                         มหาวิทยาลัย/ทปอ. ด้วยตนเองโดยตรง)
   ไฟล์เก่าที่ยังไม่มี field นี้ จะไม่ขึ้น chip กรองช่องทาง (แต่ยังแสดงในหน้ารวมตามปกติ)
+
+  FIELD (ไม่บังคับ): meta.location หรือ majors[].location — จังหวัดที่เรียน
+  เช่น "ระยอง" หรือ ["กรุงเทพฯ","นครปฐม"] ใช้กับตัวกรองโซนที่ตั้ง
+  ถ้าไม่ใส่ ระบบหาให้จากคำว่า "วิทยาเขต…" ในชื่อคณะ และตาราง UNIS ด้านล่าง
+  → เพิ่มมหาวิทยาลัยที่ยังไม่มีในตาราง UNIS ต้องใส่ location หรือเติมตาราง
+    ไม่อย่างนั้นประกาศจะไม่ขึ้นเมื่อกรองโซน
   ═══════════════════════════════════════════════════════════════
 -->
 <script id="manifest-data">
@@ -142,6 +148,21 @@ const MANIFEST = [
     font-weight:500; color:var(--ink-soft); white-space:nowrap;
   }
   .chip.active{ background:var(--ink); border-color:var(--ink); color:#fff; }
+  .searchbox:focus-within{ border-color:var(--ink); }
+  .search-clear{
+    flex:0 0 auto; border:none; background:#EEF2FA; color:var(--ink-soft); cursor:pointer;
+    width:26px; height:26px; border-radius:50%; font-size:13px; line-height:1; padding:0;
+  }
+  button.chip{ font-family:'Sarabun',sans-serif; line-height:1.55; }
+  .chip:focus-visible, .search-clear:focus-visible{ outline:2px solid var(--mango); outline-offset:2px; }
+  .card__place{ font-size:12.5px; color:var(--ink-soft); margin:-3px 0 9px; }
+  .card__match{
+    font-size:12.5px; color:var(--ink); background:#F2F5FB; border-radius:10px;
+    padding:8px 11px; margin-bottom:10px; overflow-wrap:anywhere;
+  }
+  .card__match b{ font-weight:600; }
+  .card__match ul{ margin:3px 0 0; padding-left:17px; }
+  .card__match .more{ color:var(--ink-soft); }
   .sortrow{ display:flex; justify-content:space-between; align-items:center; margin:14px 0 4px; }
   .sortrow__count{ font-size:12.5px; color:var(--ink-soft); }
   .sortrow select{
@@ -233,11 +254,13 @@ const MANIFEST = [
   <div class="searchbar">
     <div class="searchbox">
       <span>🔍</span>
-      <input type="text" id="searchInput" placeholder="ค้นหามหาวิทยาลัย คณะ หรือสาขา…">
+      <input type="text" id="searchInput" placeholder="คณะ มหาวิทยาลัย หรือจังหวัด" aria-label="ค้นหาคณะ มหาวิทยาลัย สาขา หรือจังหวัด" autocomplete="off" enterkeyhint="search">
+      <button type="button" class="search-clear" id="searchClear" aria-label="ล้างคำค้นหา" style="display:none;">✕</button>
     </div>
-    <div class="filters-row" id="chipsWrap"></div>
-    <div class="filters-row" id="channelChipsWrap" style="display:none;"></div>
+    <div class="filters-row" id="zoneChipsWrap" role="group" aria-label="โซนที่ตั้ง" style="display:none;"></div>
   </div>
+  <div class="filters-row" id="chipsWrap" style="margin-top:2px;"></div>
+  <div class="filters-row" id="channelChipsWrap" style="display:none;"></div>
 
   <div class="sortrow">
     <span class="sortrow__count" id="countLabel">กำลังโหลด…</span>
@@ -271,7 +294,7 @@ const MANIFEST = [
                  แล้วอยากให้ทุกคนโหลดใหม่ทันที (ล้าง cache ทั้งหมด)
      CACHE_TTL — อายุ cache (มิลลิวินาที) ค่าเริ่มต้น 30 นาที
      ═══════════════════════════════════════════════════════ */
-  const CACHE_VER = 'v1';
+  const CACHE_VER = 'v2';
   const CACHE_TTL = 30 * 60 * 1000;
   const CACHE_PREFIX = 'admguide:' + CACHE_VER + ':';
 
@@ -299,6 +322,163 @@ const MANIFEST = [
     const today = new Date(); today.setHours(0,0,0,0);
     return Math.round((target - today) / 86400000);
   }
+
+  /* ═══ ที่ตั้ง + การค้นหา ═══════════════════════════════════
+     ค้นเป็น "รายสาขา": พิมพ์หลายคำ (เช่น วิศวะ ระยอง) ทุกคำต้องตรง
+     ที่สาขาเดียวกัน และโซนที่เลือกต้องเป็นที่ตั้งของสาขานั้นจริง  */
+  const BKK = 'กรุงเทพฯ';
+  const ZONES = [
+    { id:'bkk',     label:'กรุงเทพฯ',          alias:['กรุงเทพ','กทม','กรุงเทพมหานคร','บางกอก'], provinces:[BKK] },
+    { id:'metro',   label:'ปริมณฑล',           alias:['ปริมณฑล'], provinces:['นครปฐม','นนทบุรี','ปทุมธานี','สมุทรปราการ','สมุทรสาคร'] },
+    { id:'east',    label:'ภาคตะวันออก',       alias:['ตะวันออก'], provinces:['ชลบุรี','ระยอง','จันทบุรี','ตราด','ฉะเชิงเทรา','ปราจีนบุรี','สระแก้ว'] },
+    { id:'central', label:'ภาคกลาง–ตะวันตก',   alias:['กลาง','ตะวันตก'], provinces:['นครนายก','สุพรรณบุรี','พระนครศรีอยุธยา','สระบุรี','ลพบุรี','สิงห์บุรี','ชัยนาท','อ่างทอง','อุทัยธานี','นครสวรรค์','กาญจนบุรี','ราชบุรี','เพชรบุรี','ประจวบคีรีขันธ์','สมุทรสงคราม'] },
+    { id:'north',   label:'ภาคเหนือ',          alias:['เหนือ'], provinces:['เชียงใหม่','เชียงราย','พะเยา','แพร่','น่าน','ลำปาง','ลำพูน','แม่ฮ่องสอน','อุตรดิตถ์','ตาก','สุโขทัย','พิษณุโลก','พิจิตร','กำแพงเพชร','เพชรบูรณ์'] },
+    { id:'isan',    label:'ภาคอีสาน',          alias:['อีสาน','ตะวันออกเฉียงเหนือ'], provinces:['นครราชสีมา','ขอนแก่น','อุดรธานี','อุบลราชธานี','มหาสารคาม','ร้อยเอ็ด','กาฬสินธุ์','สกลนคร','นครพนม','มุกดาหาร','อำนาจเจริญ','ยโสธร','ศรีสะเกษ','สุรินทร์','บุรีรัมย์','ชัยภูมิ','เลย','หนองคาย','หนองบัวลำภู','บึงกาฬ'] },
+    { id:'south',   label:'ภาคใต้',            alias:['ใต้'], provinces:['ชุมพร','ระนอง','สุราษฎร์ธานี','นครศรีธรรมราช','กระบี่','พังงา','ภูเก็ต','ตรัง','พัทลุง','สงขลา','สตูล','ปัตตานี','ยะลา','นราธิวาส'] }
+  ];
+  const ZONE_OF = {};
+  ZONES.forEach(z => z.provinces.forEach(p => { ZONE_OF[p] = z.id; }));
+  const PROVINCES = Object.keys(ZONE_OF);
+
+  /* มหาวิทยาลัย: home = จังหวัดหลัก, alias = ชื่อเล่นที่เด็กใช้ค้น,
+     rules = คณะที่ไม่ได้เรียนที่จังหวัดหลัก (ตรวจจากบนลงล่าง ข้อแรกที่ตรงชนะ)
+     ใส่ 2 จังหวัดเมื่อเรียนต่างที่กันตามชั้นปี                       */
+  const UNIS = [
+    { re:/พระนครเหนือ/,        home:[BKK], alias:'มจพ kmutnb พระจอมเกล้า' },
+    { re:/จอมเกล้าธนบุรี/,      home:[BKK], alias:'มจธ kmutt บางมด พระจอมเกล้า' },
+    { re:/ลาดกระบัง/,          home:[BKK], alias:'สจล kmitl พระจอมเกล้า' },
+    { re:/จุฬาลงกรณ/,          home:[BKK], alias:'จุฬาฯ chula' },
+    { re:/ราชมงคลกรุงเทพ/,     home:[BKK], alias:'มทร rmutk ราชมงคล' },
+    { re:/แม่โจ้/,             home:['เชียงใหม่'], alias:'มจ maejo' },
+    { re:/แม่ฟ้าหลวง/,         home:['เชียงราย'], alias:'มฟล mfu' },
+    { re:/พะเยา/,              home:['พะเยา'], alias:'มพ' },
+    { re:/บูรพา/,              home:['ชลบุรี'], alias:'มบ buu' },
+    { re:/เกษตรศาสตร์ วิทยาเขตศรีราชา/,   home:['ชลบุรี'], alias:'มก ku' },
+    { re:/เกษตรศาสตร์ วิทยาเขตกำแพงแสน/, home:['นครปฐม'], alias:'มก ku' },
+    { re:/เกษตรศาสตร์/,        home:[BKK], alias:'มก ku', rules:[[/การชลประทาน/, ['นนทบุรี']]] },
+    { re:/มหิดล/,              home:['นครปฐม'], alias:'mahidol', rules:[
+      [/รามาธิบดี|ศิริราช|คณะวิทยาศาสตร์|เทคนิคการแพทย์|สาธารณสุขศาสตร์|กายภาพบำบัด/, [BKK,'นครปฐม']] ] },
+    { re:/ศรีนครินทรวิโรฒ/,    home:[BKK], alias:'มศว swu', rules:[
+      [/โพธิวิชชาลัย/, ['สระแก้ว']],
+      [/^คณะ(วิศวกรรม|กายภาพ|พยาบาล|เภสัช|พลศึกษา|เทคโนโลยีและนวัตกรรมผลิตภัณฑ์การเกษตร)/, ['นครนายก']],
+      [/^คณะ(แพทย|สังคมศาสตร์|มนุษยศาสตร์)/, [BKK,'นครนายก']] ] },
+    { re:/ศิลปากร/,            home:['นครปฐม'], alias:'มศก silpakorn', rules:[
+      [/ดุริยาง|ธุรกิจดนตรี|ไอดอล/, [BKK,'นครปฐม']],
+      [/นิเทศศาสตร/, ['นนทบุรี']],
+      [/เทคโนโลยีส(ื่อ|อื่) ?สร้างสรรค์/, ['นครปฐม']],
+      [/^(สถาปัตย|โบราณคดี|มัณฑนศิลป์|จิตรกรรม)|หลักสูตรศิลปบัณฑิต|สถาปัตยกรรมศาสตรบัณฑิต|ศิลปะกับการบริหาร/, [BKK]],
+      [/^(อักษรศาสตร์|ศึกษาศาสตร์|วิทยาศาสตร์|เภสัชศาสตร์|วิศวกรรมศาสตร์)|อักษรศาสตรบัณฑิต|วิศวกรรมศาสตรบัณฑิต/, ['นครปฐม']],
+      [/สัตวศาสตร์|การประมง|ผลิตพืช|การเกษตร|บริหารธุรกิจ|บัญชี|การจัดการ|รัฐประศาสน|เทคโนโลยีดิจ|เทคโนโลยีสารสนเทศและการสื่อสาร|จิตวิทยา/, ['เพชรบุรี']] ] }
+  ];
+  /* จังหวัดที่เขียนไว้ในชื่อคณะ/สาขา เช่น "วิทยาเขตระยอง" "จ.ชุมพร" "แม่โจ้-แพร่" */
+  const CAMPUS_RE = new RegExp('(?:วิทยาเขต|จ\\.|จังหวัด|เรียนที่|แม่โจ้-|การป่าไม้ |การศึกษา)\\s*(' + PROVINCES.filter(p => p !== BKK).join('|') + ')');
+
+  /* ประกาศที่ไม่ได้ระบุคณะรายสาขา → เติมชื่อคณะให้ค้นเจอ */
+  const FACULTY_HINTS = {
+    'kmutt-school-consortium-r1-2570.html': [
+      [/ค\.อ\.บ\.|ทล\.บ\.|บรรจุภัณฑ์|มัลติมีเดีย/, 'คณะครุศาสตร์อุตสาหกรรมและเทคโนโลยี'],
+      [/^วิศวกรรม/, 'คณะวิศวกรรมศาสตร์'],
+      [/^เทคโนโลยีสารสนเทศ/, 'คณะเทคโนโลยีสารสนเทศ'],
+      [/^(เคมี|คณิต|สถิติ|จุลชีว|วิทยาศาสตร์|ฟิสิกส์|วิทยาการคอมพิวเตอร์)/, 'คณะวิทยาศาสตร์'],
+      [/สถาปัตยกรรม|ออกแบบ/, 'คณะสถาปัตยกรรมศาสตร์และการออกแบบ']
+    ]
+  };
+
+  /* คำที่เด็กใช้ → คำในประกาศ (ตรงคำใดคำหนึ่งก็นับ) */
+  const WORD_ALIAS = {
+    'วิศวะ':['วิศวกรรม'], 'วิศวกรรมศาสตร์':['วิศวกรรม'], 'วิดวะ':['วิศวกรรม'],
+    'หมอ':['แพทยศาสตรบัณฑิต','คณะแพทย'], 'แพทย์':['แพทยศาสตร','การแพทย์'],
+    'ทันตะ':['ทันตแพทย'], 'หมอฟัน':['ทันตแพทย'], 'สัตวแพทย์':['สัตวแพทย'],
+    'วิทย์':['วิทยาศาสตร'], 'สถาปัตย์':['สถาปัตย'], 'สถาปัต':['สถาปัตย'],
+    'ครู':['ครุศาสตร','ศึกษาศาสตร','การศึกษาบัณฑิต','ศษ.บ','กศ.บ','ค.อ.บ'],
+    'ครุศาสตร์':['ครุศาสตร','ศึกษาศาสตร','การศึกษาบัณฑิต'],
+    'ศึกษาศาสตร์':['ศึกษาศาสตร','ครุศาสตร','การศึกษาบัณฑิต'],
+    'บริหาร':['บริหาร','บธ.บ','การจัดการ'], 'บริหารธุรกิจ':['บริหารธุรกิจ','บธ.บ'],
+    'ไอที':['เทคโนโลยีสารสนเทศ'], 'it':['เทคโนโลยีสารสนเทศ'], 'ict':['เทคโนโลยีสารสนเทศและการสื่อสาร'],
+    'เอไอ':['ปัญญาประดิษฐ์'], 'ai':['ปัญญาประดิษฐ์'], 'วิทย์คอม':['วิทยาการคอมพิวเตอร์'],
+    'นิติ':['นิติศาสตร'], 'รัฐศาสตร์':['รัฐศาสตร'], 'ทราเวล':['ท่องเที่ยว'], 'อินเตอร์':['นานาชาติ','ภาษาอังกฤษตลอด']
+  };
+
+  /* ชื่อเรียกวิทยาเขต → [มหาวิทยาลัย, จังหวัด] */
+  const CAMPUS_NICK = {
+    'องครักษ์':['ศรีนครินทรวิโรฒ','นครนายก'], 'ประสานมิตร':['ศรีนครินทรวิโรฒ',BKK],
+    'ศาลายา':['มหิดล','นครปฐม'], 'วังท่าพระ':['ศิลปากร',BKK], 'สนามจันทร์':['ศิลปากร','นครปฐม'], 'ทับแก้ว':['ศิลปากร','นครปฐม'],
+    'บางเขน':['เกษตรศาสตร์',BKK], 'บางแสน':['บูรพา','ชลบุรี'], 'ปราจีน':['','ปราจีนบุรี'], 'เมืองกาญ':['','กาญจนบุรี']
+  };
+
+  /* ตัดการันต์และเครื่องหมายฯ เพื่อให้ "วิศวกรรมศาสตร์" เจอ "วิศวกรรมศาสตรบัณฑิต" */
+  const norm = (s) => String(s ?? '').toLowerCase().replace(/[์ฯ​]/g,'').replace(/ํา/g,'ำ');
+  const ALIAS = {};
+  Object.keys(WORD_ALIAS).forEach(k => { ALIAS[norm(k)] = WORD_ALIAS[k].map(norm); });
+  const PLACE_WORDS = {};
+  PROVINCES.forEach(p => { PLACE_WORDS[norm(p)] = [p]; });
+  ZONES.forEach(z => z.alias.forEach(a => { PLACE_WORDS[norm(a)] = z.provinces; PLACE_WORDS[norm('ภาค'+a)] = z.provinces; }));
+  Object.assign(PLACE_WORDS, { [norm('อยุธยา')]:['พระนครศรีอยุธยา'], [norm('โคราช')]:['นครราชสีมา'],
+    [norm('ต่างจังหวัด')]: PROVINCES.filter(p => p !== BKK) });
+
+  const NICKS = {};
+  Object.keys(CAMPUS_NICK).forEach(k => { NICKS[norm(k)] = CAMPUS_NICK[k]; });
+
+  function buildIndex(meta, majors, path){
+    const uniName = `${meta.university||''} ${meta.universityShort||''}`;
+    const uni     = UNIS.find(u => u.re.test(uniName)) || { home:[], alias:'' };
+    const asList  = v => (Array.isArray(v) ? v : [v]).filter(Boolean).map(p => /^(กทม\.?|กรุงเทพ)/.test(p) ? BKK : p);
+    const metaCampus = uniName.match(CAMPUS_RE);
+    const placeOf = (fac, name, own) => {
+      if(own) return asList(own);
+      const inText = `${fac} ${name}`.match(CAMPUS_RE);
+      if(inText) return [inText[1]];
+      if(meta.location) return asList(meta.location);
+      if(metaCampus) return [metaCampus[1]];
+      const rule = (uni.rules || []).find(([re]) => re.test(fac || name));
+      return rule ? rule[1] : uni.home;
+    };
+    // คณะระดับประกาศ ใช้แทนเมื่อสาขาไม่ระบุคณะ (ยกเว้นประกาศรวมหลายคณะ)
+    const metaFac = /ทุก|หลาย|^\d+\s|โครงการ|ภาพรวม/.test(meta.faculty||'') ? '' : (meta.faculty||'');
+    const src = majors.length ? majors : [{ name:'' }];
+    return {
+      u: norm(`${uniName} ${uni.alias}`),
+      t: norm(`${meta.programTitle||''} ${meta.round||''} ${meta.faculty||''}`),
+      rows: src.map(m => {
+        const hint = (FACULTY_HINTS[path] || []).find(([re]) => re.test(m.name||''));
+        const f = m.faculty || (hint && hint[1]) || metaFac;
+        return { n: m.name||'', f, p: placeOf(f, m.name||'', m.location),
+                 h: norm(`${f} | ${m.name||''} | ${m.nameEn||''} | ${m.code||''}`) };
+      })
+    };
+  }
+
+  /* คำค้น → เงื่อนไข: place = จังหวัด/โซน, uni = ค้นเฉพาะชื่อมหาวิทยาลัย, any = ทุกช่อง */
+  function parseQuery(q){
+    const cleaned = String(q).trim()
+      .replace(/(^|\s)(ม\.|มหาวิทยาลัย|มหาลัย|คณะ|สาขา(?:วิชา)?|จ\.|จังหวัด|โซน|วิทยาเขต)\s+/g, '$1$2');
+    return cleaned.split(/[\s,]+/).map(raw => {
+      let w = raw.toLowerCase(), kind = 'any';
+      const m = w.match(/^(ม\.|มหาวิทยาลัย|มหาลัย|คณะ|สาขาวิชา|สาขา|จ\.|จังหวัด|โซน|วิทยาเขต)(.*)$/);
+      if(m){
+        w = m[2];
+        if(/^(ม\.|มหา)/.test(m[1])) kind = 'uni';
+        else if(/^(คณะ|สาขา)/.test(m[1])) kind = 'fac';
+      }
+      w = norm(w).replace(/\.+$/, '');
+      if(!w) return null;
+      if(kind === 'any' && PLACE_WORDS[w]) return { kind:'place', places: PLACE_WORDS[w] };
+      if(kind === 'any' && NICKS[w]) return { kind:'place', uni: norm(NICKS[w][0]), places: [NICKS[w][1]] };
+      return { kind, words: (kind !== 'uni' && ALIAS[w]) || [w] };
+    }).filter(Boolean);
+  }
+  function findRows(ix, terms, zone){
+    return ix.rows.filter(m =>
+      (zone === 'all' || m.p.some(p => ZONE_OF[p] === zone)) &&
+      terms.every(t => {
+        if(t.kind === 'place') return (!t.uni || ix.u.includes(t.uni)) && m.p.some(p => t.places.includes(p));
+        return t.words.some(w =>
+          (t.kind !== 'fac' && ix.u.includes(w)) ||
+          (t.kind !== 'uni' && m.h.includes(w)) ||
+          (t.kind === 'any' && (ix.t.includes(w) || norm(m.p.join(' ')).includes(w))));
+      }));
+  }
+
 
   /* ── ย่อข้อมูลประกาศเหลือเฉพาะที่หน้ารวมต้องใช้ ─────────
      ทำให้ cache เล็กมาก (ไม่เก็บ majors/documents ทั้งก้อน)
@@ -329,10 +509,7 @@ const MANIFEST = [
       totalQuota,
       majorCount:   majors.length,
       gpax:         gpaxVals.length ? [Math.min(...gpaxVals), Math.max(...gpaxVals)] : null,
-      search: [
-        meta.university, meta.universityShort, meta.faculty, meta.programTitle, meta.round,
-        ...majors.map(m => `${m.code||''} ${m.name||''} ${m.nameEn||''}`)
-      ].join(' ').toLowerCase()
+index:        buildIndex(meta, majors, path)
     };
   }
 
@@ -405,6 +582,8 @@ const MANIFEST = [
   const chipsWrap  = $('#chipsWrap');
   const channelChipsWrap = $('#channelChipsWrap');
   const searchInput= $('#searchInput');
+  const searchClear= $('#searchClear');
+  const zoneChipsWrap = $('#zoneChipsWrap');
   const sortSelect = $('#sortSelect');
 
   const items  = [];   // ประกาศที่โหลดสำเร็จ (รวมที่หมดเขต)
@@ -415,6 +594,8 @@ const MANIFEST = [
   let knownLevels = '';
   let activeChannel = 'all';
   let knownChannels = '';
+  let activeZone = 'all';
+  let knownZones = '';
   let rafId = null;
 
   const active = () => items.filter(d => !d.expired);
@@ -492,6 +673,35 @@ const MANIFEST = [
     });
   }
 
+  /* ── Chips โซนที่ตั้ง: เรียงตามลำดับใน ZONES เสมอ ───────── */
+  function syncZoneChips(){
+    const set = new Set();
+    active().forEach(d => d.index.rows.forEach(m => m.p.forEach(p => { if(ZONE_OF[p]) set.add(ZONE_OF[p]); })));
+    const zones = ZONES.filter(z => set.has(z.id));
+    const key = zones.map(z => z.id).join('|');
+    if(key === knownZones) return;
+    knownZones = key;
+    zoneChipsWrap.style.display = zones.length ? '' : 'none';
+    // ระหว่างโหลด โซนที่เลือกไว้อาจยังไม่โผล่ จึงรีเซ็ตเฉพาะตอนโหลดครบแล้ว
+    if(pending === 0 && activeZone !== 'all' && !set.has(activeZone)) activeZone = 'all';
+    zoneChipsWrap.innerHTML = '';
+    [{ id:'all', label:'📍 ทุกโซน' }, ...zones].forEach(z => {
+      const c = el('button', 'chip', esc(z.label));
+      c.type = 'button';
+      c.dataset.value = z.id;
+      c.onclick = ()=>{ activeZone = z.id; syncZoneChipsActive(); paint(); };
+      zoneChipsWrap.appendChild(c);
+    });
+    syncZoneChipsActive();
+  }
+  function syncZoneChipsActive(){
+    [...zoneChipsWrap.children].forEach(c=>{
+      const on = c.dataset.value === activeZone;
+      c.classList.toggle('active', on);
+      c.setAttribute('aria-pressed', on);
+    });
+  }
+
   /* ── Hero ───────────────────────────────────────────── */
   function paintHero(){
     const live = active();
@@ -530,7 +740,7 @@ const MANIFEST = [
   }
 
   /* ── Cards ──────────────────────────────────────────── */
-  function buildCard(d){
+  function buildCard(d, hits, narrowed){
     const card = el('a','card');
     card.href = d.path;
     if(d.accentColor) card.style.borderLeftColor = d.accentColor;
@@ -540,6 +750,9 @@ const MANIFEST = [
     card.appendChild(top);
 
     card.appendChild(el('div','card__title', esc(d.programTitle)));
+
+    const places = [...new Set((narrowed ? hits : d.index.rows).flatMap(m => m.p))];
+    if(places.length) card.appendChild(el('div','card__place', '📍 ' + esc(places.join(' · '))));
 
     const badges = el('div','card__badges');
     d.levels.forEach(l => badges.appendChild(el('span','badge', esc(l))));
@@ -559,6 +772,16 @@ const MANIFEST = [
       stats.appendChild(el('div','stat', `GPAX<b>${lo===hi ? lo.toFixed(2) : lo.toFixed(2)+'–'+hi.toFixed(2)}</b>`));
     }
     card.appendChild(stats);
+
+    /* บอกว่าสาขาไหนที่ตรงกับคำค้น/โซน (เฉพาะเมื่อตรงแค่บางสาขา) */
+    if(narrowed && hits.length < d.index.rows.length){
+      const fac = m => m.f.split(' — ')[0];
+      const names = [...new Set(hits.map(m => m.f && !m.n.includes(fac(m)) ? `${m.n} · ${fac(m)}` : m.n))];
+      const more = names.length - 3;
+      card.appendChild(el('div','card__match',
+        `<b>ตรงกับที่ค้นหา ${hits.length} สาขา</b><ul>${names.slice(0,3).map(n => `<li>${esc(n)}</li>`).join('')}</ul>`
+        + (more > 0 ? `<span class="more">และอีก ${more} สาขา</span>` : '')));
+    }
 
     /* เน้น 2 วันสำคัญ: ปิดรับสมัคร + ประกาศผล */
     const THM = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
@@ -590,12 +813,19 @@ const MANIFEST = [
   function paint(){
     syncChips();
     syncChannelChips();
+    syncZoneChips();
     paintErrors();
     paintHero();
 
-    const q = searchInput.value.trim().toLowerCase();
-    const filtered = active().filter(d =>
-      (!q || d.search.includes(q)) &&
+    const terms = parseQuery(searchInput.value);
+    const narrowed = terms.length > 0 || activeZone !== 'all';
+    const hitsOf = new Map();
+    searchClear.style.display = searchInput.value ? '' : 'none';
+    const filtered = active().filter(d => {
+      const hits = findRows(d.index, terms, activeZone);
+      hitsOf.set(d, hits);
+      return hits.length > 0;
+    }).filter(d =>
       (activeLevel === 'all' || d.levels.includes(activeLevel)) &&
       (activeChannel === 'all' || d.channel === activeChannel)
     );
@@ -615,7 +845,7 @@ const MANIFEST = [
       : `${filtered.length} ประกาศ`;
 
     cardsWrap.innerHTML = '';
-    filtered.forEach(d => cardsWrap.appendChild(buildCard(d)));
+    filtered.forEach(d => cardsWrap.appendChild(buildCard(d, hitsOf.get(d), narrowed)));
 
     // โครงการ์ดวิบวับ = จำนวนไฟล์ที่ยังโหลดไม่เสร็จ
     for(let i=0; i<pending; i++) cardsWrap.appendChild(el('div','skeleton'));
@@ -624,7 +854,7 @@ const MANIFEST = [
       const allExpired = items.length > 0 && active().length === 0;
       cardsWrap.appendChild(el('div','empty', allExpired
         ? 'ตอนนี้ยังไม่มีประกาศที่เปิดรับสมัครอยู่ 🌤️'
-        : 'ไม่พบประกาศที่ตรงกับคำค้นหา 🔍'));
+        : 'ไม่พบประกาศที่ตรงกับที่ค้นหา 🔍<br>ลองใช้คำสั้นลง หรือเลือก “ทุกโซน”'));
     }
 
     // บรรทัดเล็กๆ ท้ายหน้า — ไว้แยกว่า "หมดเขต" หรือ "ไฟล์พัง"
@@ -638,6 +868,7 @@ const MANIFEST = [
   }
 
   searchInput.addEventListener('input', paint);
+  searchClear.addEventListener('click', ()=>{ searchInput.value = ''; paint(); searchInput.focus(); });
   sortSelect.addEventListener('change', paint);
 })();
 </script>
